@@ -16,6 +16,7 @@ class Nas:
                       {"id": "ens19", "name": "ens19", "ipv4_dhcp": True, "aliases": [], "state": {"aliases": []}}]
         self.shares, self.nfs = [], {"id": 7, "service": "nfs", "state": "STOPPED", "enable": False}
         self.protocols = ["NFSV3"]
+        self.waiting, self.drop_on_commit = False, False
 
     def ws(self, host, port, fingerprint, timeout=15):
         return Conn(self)
@@ -40,7 +41,16 @@ class Conn:
             [c] = [c for c in n.cards if c["id"] == p[0]]
             c.update(p[1])
             r = c
+        elif m == "interface.checkin_waiting":
+            r = 59 if n.waiting else None
+        elif m == "interface.commit" and n.drop_on_commit:
+            n.waiting = True
+            raise ConnectionResetError("TrueNAS restarted its network")
         elif m in ("interface.commit", "interface.checkin", "service.update", "service.control", "nfs.update"):
+            if m == "interface.commit":
+                n.waiting = True
+            if m == "interface.checkin":
+                n.waiting = False
             if m == "service.control":
                 n.nfs["state"] = "RUNNING"
             if m == "service.update":
@@ -145,3 +155,12 @@ def test_without_the_admin_key_it_says_to_sign_in_once_and_the_read_key_cannot_c
         s.call("sharing.nfs.create", {})
     view = mod.tool_nas_network({"truenas": entry}, Ctx(), {})
     assert [c["name"] for c in view["cards"]] == ["ens18", "ens19"] and view["nfs"]["on"] is False
+
+
+def test_address_is_kept_when_applying_drops_the_connection(nas):
+    """TrueNAS restarts its networking on commit: the check-in happens on a new connection, inside its 60 s."""
+    mod, fake = nas
+    fake.drop_on_commit = True
+    out = mod.tool_nas_address({"truenas": ENTRY}, Ctx(), {"interface": "ens19", "address": "10.55.0.21/24"})
+    assert out["ok"] and not fake.waiting
+    assert [m for _, m, _ in fake.calls].count("interface.checkin") == 1

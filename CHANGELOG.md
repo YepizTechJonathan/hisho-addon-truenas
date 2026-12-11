@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.2
+
+- `nas_address`: applying a network change restarts TrueNAS's networking and can drop Hisho's connection; Hisho now
+  checks in on a new connection inside TrueNAS's 60 s (0.4.1 still lost it and TrueNAS rolled back).
+
 ## 0.4.1
 
 - `nas_address`: waits up to 2 min for TrueNAS to apply a network change (15 s timed out before the check-in, so

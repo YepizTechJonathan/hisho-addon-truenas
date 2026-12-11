@@ -710,12 +710,14 @@ def describe_secret(entry: dict[str, Any], ctx: Any) -> str:
 # Only these tools use the entry's admin key (``manage_key``, made by Sign in once), and only these methods.
 
 MANAGE_METHODS = frozenset({"interface.query", "interface.update", "interface.commit", "interface.checkin",
-                            "interface.rollback", "sharing.nfs.query", "sharing.nfs.create", "sharing.nfs.update",
+                            "interface.rollback", "interface.checkin_waiting", "sharing.nfs.query", "sharing.nfs.create", "sharing.nfs.update",
                             "nfs.config", "nfs.update", "service.query", "service.update", "service.control",
                             "service.start", "service.restart", "user.query", "group.query", "pool.dataset.query"})
 
 
 MANAGE_TIMEOUT = 120
+CHECKIN_TRIES = 12
+COMMIT_WAIT = 20
 
 
 class ManageSession(Session):
@@ -738,13 +740,13 @@ def _pick(entries: dict[str, dict[str, Any]], args: dict[str, Any]) -> tuple[str
     return next(iter(entries.items()))
 
 
-def _manage(entry: dict[str, Any], ctx: Any) -> ManageSession:
+def _manage(entry: dict[str, Any], ctx: Any, timeout: float | None = None) -> ManageSession:
     if not entry.get("manage_key"):
         raise TrueNASError("this TrueNAS has no admin key for changes yet: press Sign in once on its entry (Add-ons > "
                            "TrueNAS) and Hisho makes its own (hisho-<machine>-manage)")
     # a network commit takes TrueNAS longer than a read (2026-12-10: 15 s timed out before the check-in, so TrueNAS
     # rolled the new address back after its 60 s)
-    return ManageSession(entry, ctx.secret(entry["manage_key"]).strip(), timeout=MANAGE_TIMEOUT)
+    return ManageSession(entry, ctx.secret(entry["manage_key"]).strip(), timeout=timeout or MANAGE_TIMEOUT)
 
 
 def _service_on(s: ManageSession, name: str) -> None:
@@ -793,7 +795,7 @@ def tool_nas_address(entries: dict[str, dict[str, Any]], ctx: Any, args: dict[st
         raise TrueNASError("give interface (e.g. ens19) and address with its size (e.g. 10.55.0.21/24)")
     ip, bits = m[1], int(m[2])
     host, _ = address(entry)
-    s = _manage(entry, ctx)
+    s = _manage(entry, ctx, timeout=COMMIT_WAIT)   # short: a dropped connection must leave time to check in
     try:
         rows = {str(i.get("name")): i for i in s.call("interface.query") or []}
         if card not in rows:
@@ -809,13 +811,33 @@ def tool_nas_address(entries: dict[str, dict[str, Any]], ctx: Any, args: dict[st
             return {"ok": True, "nas": name, "message": f"{card} already has {cidr}; nothing changed."}
         s.call("interface.update", row["id"], {"aliases": [*aliases, {"type": "INET", "address": ip, "netmask": bits}],
                                                "ipv4_dhcp": False, "ipv6_auto": False})
-        s.call("interface.commit", {"rollback": True, "checkin_timeout": 60})
-        s.call("interface.checkin")
-        kept = next((i for i in s.call("interface.query") or [] if i.get("name") == card), {})
-        if not any(a.get("address") == ip for a in kept.get("aliases") or []):
-            raise TrueNASError(f"TrueNAS did not keep {cidr} on {card}; nothing changed")
+        try:
+            s.call("interface.commit", {"rollback": True, "checkin_timeout": 60})
+        except (OSError, TrueNASError) as exc:
+            # applying restarts TrueNAS's networking, which can drop this connection (2026-12-10: every try timed
+            # out and TrueNAS rolled back); the check-in below, on a new connection, says whether it worked
+            if isinstance(exc, TrueNASError) and "closed" not in str(exc) and "timed out" not in str(exc):
+                raise
     finally:
         s.close()
+    kept = None
+    for _ in range(CHECKIN_TRIES):          # within TrueNAS's 60 s: reconnect and keep the change
+        try:
+            s = _manage(entry, ctx, timeout=10)
+        except (OSError, TrueNASError):
+            time.sleep(3)
+            continue
+        try:
+            if s.call("interface.checkin_waiting") is not None:
+                s.call("interface.checkin")
+            kept = next((i for i in s.call("interface.query") or [] if i.get("name") == card), {})
+            break
+        except (OSError, TrueNASError):
+            time.sleep(3)
+        finally:
+            s.close()
+    if not kept or not any(a.get("address") == ip for a in kept.get("aliases") or []):
+        raise TrueNASError(f"TrueNAS did not keep {cidr} on {card} (it rolls back by itself); nothing changed")
     return {"ok": True, "nas": name, "message": f"{card} on {name} now has {cidr} (kept by TrueNAS: checked in)."}
 
 
