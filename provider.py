@@ -712,7 +712,7 @@ def describe_secret(entry: dict[str, Any], ctx: Any) -> str:
 MANAGE_METHODS = frozenset({"interface.query", "interface.update", "interface.commit", "interface.checkin",
                             "interface.rollback", "interface.checkin_waiting", "sharing.nfs.query", "sharing.nfs.create", "sharing.nfs.update",
                             "nfs.config", "nfs.update", "service.query", "service.update", "service.control",
-                            "service.start", "service.restart", "user.query", "group.query", "pool.dataset.query"})
+                            "service.start", "service.restart", "core.job_wait", "user.query", "group.query", "pool.dataset.query"})
 
 
 MANAGE_TIMEOUT = 120
@@ -761,7 +761,11 @@ def _service_on(s: ManageSession, name: str) -> None:
         s.call("service.update", svc["id"], {"enable": True})
     verb = "RESTART" if svc.get("state") == "RUNNING" else "START"
     try:
-        s.call("service.control", verb, name, {"silent": False})
+        job = s.call("service.control", verb, name, {"silent": False})
+        if isinstance(job, int):
+            # a job: wait for it, or the next share's restart overlaps it and its export is left out (2026-12-10:
+            # the 4th of 4 shares made in a row was not exported until made again)
+            s.call("core.job_wait", job)
     except TrueNASError as exc:
         if "Method not found" not in str(exc) and "not one of" not in str(exc):
             raise

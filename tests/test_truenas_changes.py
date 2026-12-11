@@ -17,6 +17,7 @@ class Nas:
         self.shares, self.nfs = [], {"id": 7, "service": "nfs", "state": "STOPPED", "enable": False}
         self.protocols = ["NFSV3"]
         self.waiting, self.drop_on_commit = False, False
+        self.jobs, self.waited = [], []
 
     def ws(self, host, port, fingerprint, timeout=15):
         return Conn(self)
@@ -53,11 +54,16 @@ class Conn:
                 n.waiting = False
             if m == "service.control":
                 n.nfs["state"] = "RUNNING"
+                n.jobs.append(41)
+                r = 41
             if m == "service.update":
                 n.nfs["enable"] = p[1]["enable"]
             if m == "nfs.update":
                 n.protocols = p[0]["protocols"]
-            r = True
+            r = r if m == "service.control" else True
+        elif m == "core.job_wait":
+            n.waited.append(p[0])
+            r = None
         elif m == "service.query":
             r = [n.nfs]
         elif m == "nfs.config":
@@ -115,6 +121,7 @@ def test_nfs_share_only_to_the_given_network_turns_nfs_on_and_uses_the_admin_key
                             "mapall_user": "yepizj", "ro": False, "comment": "Hisho: private link", "enabled": True,
                             "mapall_group": "media"}]
     assert fake.nfs == {"id": 7, "service": "nfs", "state": "RUNNING", "enable": True} and "NFSV4" in fake.protocols
+    assert fake.waited == fake.jobs == [41]                         # the restart finished before the tool returned
     assert {who for who, m, _ in fake.calls if m != "auth.login_with_api_key"} == {"hisho-test-box-manage"}
     again = mod.tool_nfs_share({"truenas": ENTRY}, Ctx(), {**args, "read_only": True})
     assert "Updated" in again["message"] and len(fake.shares) == 1 and fake.shares[0]["ro"] is True

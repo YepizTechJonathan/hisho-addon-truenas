@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.5
+
+- `nfs_share` waits for TrueNAS's NFS restart to finish, so shares made one after another are all exported
+  (the last of four made in a row was left out).
+
 ## 0.4.4
 
 - `nas_address` refuses while another TrueNAS card gets its address by DHCP: applying restarts every card and a DHCP

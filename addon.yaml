@@ -12,7 +12,7 @@ name: truenas
 kind: integration
 title: TrueNAS
 description: "Your TrueNAS: pool health and space, scrubs, disk temperatures, alerts and SMB shares; plus the changes you approve (NFS shares, network addresses)."
-version: 0.4.4
+version: 0.4.5
 you_need:
   - "TrueNAS SCALE / Community Edition 25.04 or newer"
   - "Its admin login once, so Hisho can make its own read-only user and API key (and once more if you remove it); or an API key made by hand"
