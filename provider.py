@@ -18,7 +18,7 @@ import time
 from typing import Any
 
 READ_METHODS = frozenset({"auth.me", "api_key.query", "system.info", "pool.query", "disk.query", "disk.temperatures", "alert.list",
-                          "sharing.smb.query", "sharing.nfs.query", "service.query"})
+                          "sharing.smb.query", "sharing.nfs.query", "service.query", "interface.query", "nfs.config"})
 DISK_WARN_C = 50      # a hard drive above this is too warm (most are rated to 60 C)
 POOL_FULL = 0.85      # ZFS slows down and fragments past ~80-90% full
 SCRUB_DAYS = 35       # TrueNAS scrubs every 35 days by default
@@ -257,6 +257,46 @@ def _reads_with(entry: dict[str, Any], key: str) -> bool:
         s.close()
 
 
+def _full_admin_group(s: AdminSession) -> int | None:
+    """The group that holds TrueNAS's built-in Local Administrator privilege (role FULL_ADMIN)."""
+    for p in s.call("privilege.query") or []:
+        if "FULL_ADMIN" in list(p.get("roles") or []):
+            for g in p.get("local_groups") or []:
+                if isinstance(g, dict) and g.get("id") is not None:
+                    return int(g["id"])
+    return None
+
+
+def _make_manage(s: AdminSession, base: str, admin: str, key_names: set[str],
+                 made: dict[str, Any]) -> tuple[str, str]:
+    """Hisho's change access (Jonathan 2026-12-10: "a recreatable way", for the NFS link between TrueNAS and
+    Deployarr): user ``hisho-<machine>-manage`` (no password, no SMB, in the Local Administrators group) and its key.
+    Kept apart from the read-only key: only the change tools (``tool_nfs_share``, ``tool_nas_address``) use it.
+    Returns (key, what was made in words)."""
+    group = _full_admin_group(s)
+    owner = admin
+    if group is not None:
+        taken = ({str(u.get("username")) for u in s.call("user.query") or []}
+                 | {str(g.get("group")) for g in s.call("group.query") or []})
+        me = _free(f"{base}-manage", taken)
+        try:
+            got = s.call("user.create", {"username": me, "full_name": "Hisho (changes you approved)",
+                                         "group_create": True, "groups": [group], "password_disabled": True,
+                                         "smb": False}) or {}
+            made["manage_user"] = {"name": me, "id": got.get("id") if isinstance(got, dict) else got, "group": me}
+            owner = me
+        except TrueNASError:
+            owner = admin
+    name = _free(f"{base}-manage", key_names)
+    key_names.add(name)
+    got = s.call("api_key.create", {"name": name, "username": owner}) or {}
+    made["api_keys"].append({"name": name, "id": got.get("id")})
+    if not got.get("key"):
+        raise TrueNASError("TrueNAS made the admin key but did not show it; try again")
+    who = f"admin user {made['manage_user']['name']}" if made.get("manage_user") else f"{admin}'s"
+    return str(got["key"]), f"{who} API key {name}"
+
+
 def connect(values: dict[str, Any], ctx: Any) -> dict[str, Any]:
     """Sign in once with an admin login, then make user ``hisho-<machine>`` (no password, no SMB, in the Read-only
     Administrators group, with its own new group) and an API key ``hisho-<machine>`` for it. A name already in use
@@ -305,18 +345,21 @@ def connect(values: dict[str, Any], ctx: Any) -> dict[str, Any]:
             got = s.call("api_key.create", {"name": name, "username": owner}) or {}
             key = got.get("key")
             made["api_keys"].append({"name": name, "id": got.get("id")})
+        manage_key, manage_say = _make_manage(s, base, user, key_names, made)
     finally:
         s.close()
     if not key:
         raise TrueNASError("TrueNAS made the key but did not show it; try again")
-    did = ([f"read-only user {made['user']['name']}"] if made.get("user") else []) + [f"API key {name}"]
+    did = ([f"read-only user {made['user']['name']}"] if made.get("user") else []) + [f"API key {name}"] + [manage_say]
     if owner != user:
         say = "Hisho can only read (pools, disks, alerts, shares)."
     else:
         say = (f"The key acts as {owner} ({why}), so it could change things; Hisho only ever calls read methods "
                "with it.")
-    return {"ok": True, "entry": {**entry, "api_key": key, "made": made},
-            "message": f"Made {' and '.join(did)} on {host}; nothing that was there before was changed. {say} "
+    return {"ok": True, "entry": {**entry, "api_key": key, "manage_key": manage_key, "made": made},
+            "message": f"Made {', '.join(did)} on {host}; nothing that was there before was changed. {say} "
+                       "The admin key is only used by the change tools (NFS share, network address), for changes "
+                       "you approved. "
                        "Your admin password was used once and not kept."}
 
 
@@ -327,12 +370,12 @@ def disconnect(entry: dict[str, Any], login: dict[str, Any], ctx: Any) -> dict[s
     exactly what ``made`` lists: its API key(s), by id and name, and the user (with the group made for it) only
     when Hisho made that user. Anything already gone is said, not an error. Nothing else is touched."""
     made = entry.get("made") or {}
-    if not isinstance(made, dict) or not (made.get("api_keys") or made.get("user")):
+    if not isinstance(made, dict) or not (made.get("api_keys") or made.get("user") or made.get("manage_user")):
         return {"ok": False, "error": "Hisho didn't make this entry's key by signing in once, so there is nothing "
                                       "of Hisho's to remove; delete the key in TrueNAS yourself"}
-    u = made.get("user") or {}
-    if u and not str(u.get("name") or "").startswith("hisho-"):
-        raise TrueNASError(f"{u.get('name')} is not a user Hisho makes; nothing was deleted")
+    for u in [x for x in (made.get("user"), made.get("manage_user")) if x]:
+        if not str(u.get("name") or "").startswith("hisho-"):
+            raise TrueNASError(f"{u.get('name')} is not a user Hisho makes; nothing was deleted")
     if not entry.get("fingerprint"):
         raise TrueNASError("this entry remembers no certificate, so Hisho won't send your login; press Test first")
     host, _ = address(entry)
@@ -348,7 +391,7 @@ def disconnect(entry: dict[str, Any], login: dict[str, Any], ctx: Any) -> dict[s
                 done.append(f"API key {k.get('name')}")
             else:
                 gone.append(f"API key {k.get('name')}")
-        if u:
+        for u in [x for x in (made.get("user"), made.get("manage_user")) if x]:
             rows = [r for r in s.call("user.query", [["username", "=", u["name"]]]) or []
                     if u.get("id") is None or r.get("id") == u.get("id")]
             if rows:
@@ -660,3 +703,149 @@ def describe_secret(entry: dict[str, Any], ctx: Any) -> str:
     named = f' "{names[0]}"' if len(names) == 1 else (f" (one of {', '.join(map(str, names))})" if names else "")
     return (f"TrueNAS {d['version']} ({d['hostname']}, {address(entry)[0]}) API key{named} of user {user}, {level}. "
             "Hisho only calls read methods with it (pools, disks, alerts, shares).")
+
+
+# ── changes Jonathan approved: an NFS share, an address on a TrueNAS network card ──────────────────────────────
+# (2026-12-10: Deployarr reads the media over a private pve bridge with NFS instead of SMB through the router.)
+# Only these tools use the entry's admin key (``manage_key``, made by Sign in once), and only these methods.
+
+MANAGE_METHODS = frozenset({"interface.query", "interface.update", "interface.commit", "interface.checkin",
+                            "interface.rollback", "sharing.nfs.query", "sharing.nfs.create", "sharing.nfs.update",
+                            "nfs.config", "nfs.update", "service.query", "service.update", "service.control",
+                            "service.start", "service.restart", "user.query", "group.query", "pool.dataset.query"})
+
+
+class ManageSession(Session):
+    """Signed in with the admin key; only MANAGE_METHODS can be called."""
+
+    def call(self, method: str, *params: Any) -> Any:
+        if method not in MANAGE_METHODS:
+            raise TrueNASError(f"{method} is not one of the changes Hisho makes on TrueNAS")
+        return self._call(method, list(params))
+
+
+def _pick(entries: dict[str, dict[str, Any]], args: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    want = str(args.get("nas") or "").strip()
+    if want:
+        if want not in entries:
+            raise TrueNASError(f"no TrueNAS entry {want}; there is {', '.join(entries) or 'none'}")
+        return want, entries[want]
+    if len(entries) != 1:
+        raise TrueNASError(f"say which TrueNAS (nas): {', '.join(entries) or 'none set up'}")
+    return next(iter(entries.items()))
+
+
+def _manage(entry: dict[str, Any], ctx: Any) -> ManageSession:
+    if not entry.get("manage_key"):
+        raise TrueNASError("this TrueNAS has no admin key for changes yet: press Sign in once on its entry (Add-ons > "
+                           "TrueNAS) and Hisho makes its own (hisho-<machine>-manage)")
+    return ManageSession(entry, ctx.secret(entry["manage_key"]).strip())
+
+
+def _service_on(s: ManageSession, name: str) -> None:
+    """Start with TrueNAS and run now (restart if it ran, so new shares and settings apply)."""
+    svc = next(iter(s.call("service.query", [["service", "=", name]]) or []), None)
+    if svc is None:
+        raise TrueNASError(f"TrueNAS has no {name} service")
+    if not svc.get("enable"):
+        s.call("service.update", svc["id"], {"enable": True})
+    verb = "RESTART" if svc.get("state") == "RUNNING" else "START"
+    try:
+        s.call("service.control", verb, name, {"silent": False})
+    except TrueNASError as exc:
+        if "Method not found" not in str(exc) and "not one of" not in str(exc):
+            raise
+        s.call("service.restart" if verb == "RESTART" else "service.start", name)
+
+
+def tool_nas_network(entries: dict[str, dict[str, Any]], ctx: Any, args: dict[str, Any]) -> dict[str, Any]:
+    """TrueNAS's network cards (name, addresses, link) and its NFS shares and service. Reads only."""
+    name, entry = _pick(entries, args)
+    s = Session(entry, ctx.secret(entry["api_key"]).strip())
+    try:
+        cards = [{"name": i.get("name"), "addresses": [f"{a['address']}/{a['netmask']}" for a in i.get("aliases") or []]
+                  + [f"{a['address']}/{a['netmask']}" for a in (i.get("state") or {}).get("aliases") or []
+                     if a.get("type") == "INET" and i.get("ipv4_dhcp")],
+                  "dhcp": bool(i.get("ipv4_dhcp")), "link": (i.get("state") or {}).get("link_state")}
+                 for i in s.call("interface.query") or []]
+        shares = [{"path": n.get("path"), "networks": n.get("networks"), "hosts": n.get("hosts"),
+                   "mapall_user": n.get("mapall_user"), "enabled": n.get("enabled")}
+                  for n in s.call("sharing.nfs.query") or []]
+        nfs = next(iter(s.call("service.query", [["service", "=", "nfs"]]) or []), {})
+    finally:
+        s.close()
+    return {"ok": True, "nas": name, "cards": cards, "nfs_shares": shares,
+            "nfs": {"on": nfs.get("state") == "RUNNING", "starts_with_truenas": bool(nfs.get("enable"))}}
+
+
+def tool_nas_address(entries: dict[str, dict[str, Any]], ctx: Any, args: dict[str, Any]) -> dict[str, Any]:
+    """Give one TrueNAS network card a fixed address (e.g. ens19, 10.55.0.21/24), keeping any it has. Refuses the
+    card Hisho reaches TrueNAS through. TrueNAS applies it with its own 60 s rollback; Hisho confirms it."""
+    name, entry = _pick(entries, args)
+    card, cidr = str(args.get("interface") or "").strip(), str(args.get("address") or "").strip()
+    m = re.fullmatch(r"(\d{1,3}(?:\.\d{1,3}){3})/(\d{1,2})", cidr)
+    if not card or not m:
+        raise TrueNASError("give interface (e.g. ens19) and address with its size (e.g. 10.55.0.21/24)")
+    ip, bits = m[1], int(m[2])
+    host, _ = address(entry)
+    s = _manage(entry, ctx)
+    try:
+        rows = {str(i.get("name")): i for i in s.call("interface.query") or []}
+        if card not in rows:
+            raise TrueNASError(f"TrueNAS has no card {card}; it has {', '.join(sorted(rows))}")
+        row = rows[card]
+        mine = [a["address"] for a in (row.get("state") or {}).get("aliases") or []] + \
+               [a["address"] for a in row.get("aliases") or []]
+        if host in mine:
+            raise TrueNASError(f"{card} carries {host}, the address Hisho reaches TrueNAS at; Hisho won't change it")
+        aliases = [{"type": a.get("type", "INET"), "address": a["address"], "netmask": a["netmask"]}
+                   for a in row.get("aliases") or [] if a.get("address") != ip]
+        if any(a["address"] == ip for a in row.get("aliases") or []):
+            return {"ok": True, "nas": name, "message": f"{card} already has {cidr}; nothing changed."}
+        s.call("interface.update", row["id"], {"aliases": [*aliases, {"type": "INET", "address": ip, "netmask": bits}],
+                                               "ipv4_dhcp": False, "ipv6_auto": False})
+        s.call("interface.commit", {"rollback": True, "checkin_timeout": 60})
+        s.call("interface.checkin")
+    finally:
+        s.close()
+    return {"ok": True, "nas": name, "message": f"{card} on {name} now has {cidr} (kept by TrueNAS: checked in)."}
+
+
+def tool_nfs_share(entries: dict[str, dict[str, Any]], ctx: Any, args: dict[str, Any]) -> dict[str, Any]:
+    """Share one dataset folder over NFS to the given networks only, every file written as ``mapall_user`` (like the
+    SMB share does for its login); NFS is turned on (v3 and v4) and started. An existing NFS share of the same path
+    is updated, never a second one made."""
+    name, entry = _pick(entries, args)
+    path = str(args.get("path") or "").strip().rstrip("/")
+    nets = [n.strip() for n in str(args.get("networks") or "").split(",") if n.strip()]
+    user = str(args.get("mapall_user") or "").strip()
+    if not path.startswith("/mnt/") or not nets or not user:
+        raise TrueNASError("give path (/mnt/<pool>/...), networks (e.g. 10.55.0.0/24) and mapall_user")
+    for n in nets:
+        if not re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}/\d{1,2}", n) or n.endswith("/0"):
+            raise TrueNASError(f"{n} is not a network like 10.55.0.0/24 (Hisho never shares to everyone)")
+    group = str(args.get("mapall_group") or "").strip()
+    s = _manage(entry, ctx)
+    try:
+        if not s.call("user.query", [["username", "=", user]]):
+            raise TrueNASError(f"TrueNAS has no user {user}")
+        if group and not s.call("group.query", [["group", "=", group]]):
+            raise TrueNASError(f"TrueNAS has no group {group}")
+        body = {"path": path, "networks": nets, "hosts": [], "mapall_user": user, "ro": bool(args.get("read_only")),
+                "comment": str(args.get("comment") or "Hisho: private link")[:120], "enabled": True,
+                **({"mapall_group": group} if group else {})}
+        old = next(iter(s.call("sharing.nfs.query", [["path", "=", path]]) or []), None)
+        if old:
+            s.call("sharing.nfs.update", old["id"], body)
+        else:
+            s.call("sharing.nfs.create", body)
+        conf = s.call("nfs.config") or {}
+        protocols = list(conf.get("protocols") or [])
+        if protocols and "NFSV4" not in protocols:
+            s.call("nfs.update", {"protocols": [*protocols, "NFSV4"]})
+        _service_on(s, "nfs")
+    finally:
+        s.close()
+    return {"ok": True, "nas": name,
+            "message": f"{'Updated' if old else 'Made'} the NFS share of {path} on {name} for {', '.join(nets)} only, "
+                       f"files written as {user}{'/' + group if group else ''}; NFS is on and starts with TrueNAS."}

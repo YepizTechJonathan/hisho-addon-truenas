@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.0
+
+- Changes you approve (2026-12-10, for a private NFS link between TrueNAS and a VM next to it): Sign in once also
+  makes `hisho-<machine>-manage` (no password, no SMB, in Local Administrators) and its API key (`manage_key`).
+  Only the new change tools use it, each limited to its own methods:
+  - `nfs_share`: share one folder over NFS to the given networks only (never everyone), every file written as one
+    user like its SMB share; turns NFS (v3 + v4) on; updates an existing share of the same path.
+  - `nas_address`: a fixed address on one network card, applied with TrueNAS's 60 s rollback and checked in; never
+    the card Hisho reaches TrueNAS through.
+  - `nas_network` (read): network cards and NFS shares.
+- An entry made before 0.4.0: press Sign in once again to get the admin key (it also makes a fresh read-only key).
+  Remove from TrueNAS deletes both users and keys.
+
 ## 0.3.0
 
 - Safe next to another Hisho: Sign in once names its user and API key after the machine Hisho runs on

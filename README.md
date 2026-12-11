@@ -2,10 +2,14 @@
 
 ## What it does
 
-Read only, for TrueNAS SCALE / Community Edition 25.04 or newer: each pool's health, space and last
+For TrueNAS SCALE / Community Edition 25.04 or newer: each pool's health, space and last
 scrub, disk temperatures, TrueNAS's own alerts and the SMB shares. It alerts when a pool degrades or
-fills up, a disk runs hot, or a share you depend on goes away. It calls only read methods over
-TrueNAS's websocket API.
+fills up, a disk runs hot, or a share you depend on goes away. All of that only reads, over TrueNAS's
+websocket API with a read-only key.
+
+It can also make the changes you approve: an NFS share to a private network (`nfs_share`) and an address on a
+TrueNAS network card (`nas_address`), with a separate admin key (`hisho-<machine>-manage`) that Sign in once makes
+and only these two tools use.
 
 ## What it needs
 
@@ -21,6 +25,7 @@ TrueNAS's websocket API.
   - `disk_warn_c` (int, optional)
   - `note` (str, optional)
   - `made` (map, optional)
+  - `manage_key` (password, kept as a local secret, optional)
 
 ## How to install
 
@@ -35,7 +40,7 @@ available** on its Store card; **Roll back** returns to the version before.
 
 ## How to use
 
-Its card shows any pool that is degraded or filling, a hot disk or a missing share. Its page (**Add-ons > TrueNAS**) has each pool, disk and share. It only reads.
+Its card shows any pool that is degraded or filling, a hot disk or a missing share. Its page (**Add-ons > TrueNAS**) has each pool, disk and share. It only reads; the two change tools run when you ask Hisho for that change.
 
 ## Settings
 

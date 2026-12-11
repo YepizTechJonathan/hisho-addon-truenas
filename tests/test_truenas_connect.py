@@ -141,14 +141,20 @@ def test_sign_in_once_makes_a_read_only_user_and_key_named_after_this_machine(na
     mod, fake = nas
     out = mod.connect(dict(ADMIN), None)
     assert out["ok"] and out["entry"] == {"url": "192.0.2.21", "fingerprint": "AB:CD", "api_key": "1-made-key-for-hisho-test-box",
+                                          "manage_key": "2-made-key-for-hisho-test-box-manage",
                                           "made": {"user": {"name": "hisho-test-box", "id": 70, "group": "hisho-test-box"},
-                                                   "api_keys": [{"name": "hisho-test-box", "id": 1}]}}
+                                                   "manage_user": {"name": "hisho-test-box-manage", "id": 71,
+                                                                   "group": "hisho-test-box-manage"},
+                                                   "api_keys": [{"name": "hisho-test-box", "id": 1},
+                                                                {"name": "hisho-test-box-manage", "id": 2}]}}
     assert all(o == ("192.0.2.21", 443, "AB:CD") for o in fake.opened)       # every connection pinned
     assert fake.calls[0] == ("auth.login_ex", [{"mechanism": "PASSWORD_PLAIN", "username": "truenas_admin",
                                                 "password": "right-pass"}])
-    [created] = [p[0] for m, p in fake.calls if m == "user.create"]
+    created, manage = [p[0] for m, p in fake.calls if m == "user.create"]
     assert created == {"username": "hisho-test-box", "full_name": "Hisho (read only)", "group_create": True, "groups": [41],
                        "password_disabled": True, "smb": False}
+    assert manage == {"username": "hisho-test-box-manage", "full_name": "Hisho (changes you approved)",
+                      "group_create": True, "groups": [40], "password_disabled": True, "smb": False}   # Local Administrators
     assert ("api_key.create", [{"name": "hisho-test-box", "username": "hisho-test-box"}]) in fake.calls
     assert "can only read" in out["message"] and "right-pass" not in json.dumps(out)
     assert "made-key" not in json.dumps(out["entry"]["made"])
@@ -163,13 +169,14 @@ def test_next_to_a_live_hisho_nothing_is_reused_and_taken_names_get_a_suffix(nas
     fake.login_ex = False                                     # an older 25.x: auth.login
     out = mod.connect(dict(ADMIN), None)
     assert ("auth.login", ["truenas_admin", "right-pass"]) in fake.calls
-    [created] = [p[0]["username"] for m, p in fake.calls if m == "user.create"]
-    assert created == "hisho-test-box-3"
+    created = [p[0]["username"] for m, p in fake.calls if m == "user.create"]
+    assert created == ["hisho-test-box-3", "hisho-test-box-manage"]
     assert ("api_key.create", [{"name": "hisho-test-box-2", "username": "hisho-test-box-3"}]) in fake.calls
-    assert out["entry"]["made"] == {"user": {"name": "hisho-test-box-3", "id": 72, "group": "hisho-test-box-3"},
-                                    "api_keys": [{"name": "hisho-test-box-2", "id": 3}]}
+    assert out["entry"]["made"]["user"] == {"name": "hisho-test-box-3", "id": 72, "group": "hisho-test-box-3"}
+    assert out["entry"]["made"]["api_keys"] == [{"name": "hisho-test-box-2", "id": 3},
+                                                {"name": "hisho-test-box-manage", "id": 4}]
     writes = [m for m, _ in fake.calls if m.endswith((".create", ".update", ".delete"))]
-    assert writes == ["user.create", "api_key.create"]                     # nothing existing is changed
+    assert writes == ["user.create", "api_key.create", "user.create", "api_key.create"]   # nothing existing is changed
     old = json.loads(before)
     assert all(u in fake.users for u in old[0]) and all(g in fake.groups for g in old[1])
     assert all(k in fake.keys for k in old[2])
@@ -180,7 +187,8 @@ def test_without_a_read_only_group_the_key_is_the_admins_and_it_says_so(nas):
     fake.privileges = [FULL_PRIVILEGE]
     out = mod.connect(dict(ADMIN), None)
     assert out["entry"]["api_key"].endswith("for-truenas_admin")
-    assert out["entry"]["made"] == {"api_keys": [{"name": "hisho-test-box", "id": 1}]}       # no user made
+    assert out["entry"]["made"]["api_keys"][0] == {"name": "hisho-test-box", "id": 1}       # no read-only user made
+    assert "user" not in out["entry"]["made"] and out["entry"]["made"]["manage_user"]["name"] == "hisho-test-box-manage"
     assert "acts as truenas_admin" in out["message"] and "no Read-only Administrators group" in out["message"]
 
 
@@ -189,10 +197,11 @@ def test_a_read_only_key_that_cannot_read_falls_back_to_the_admin(nas):
     fake.ro_reads = False
     out = mod.connect(dict(ADMIN), None)
     made = [p[0] for m, p in fake.calls if m == "api_key.create"]
-    assert [k["username"] for k in made] == ["hisho-test-box", "truenas_admin"]
-    assert [k["name"] for k in made] == ["hisho-test-box", "hisho-test-box-2"]
+    assert [k["username"] for k in made] == ["hisho-test-box", "truenas_admin", "hisho-test-box-manage"]
+    assert [k["name"] for k in made] == ["hisho-test-box", "hisho-test-box-2", "hisho-test-box-manage"]
     assert out["entry"]["api_key"].endswith("for-truenas_admin") and "could not read" in out["message"]
-    assert [k["name"] for k in out["entry"]["made"]["api_keys"]] == ["hisho-test-box", "hisho-test-box-2"]
+    assert [k["name"] for k in out["entry"]["made"]["api_keys"]] == ["hisho-test-box", "hisho-test-box-2",
+                                                                     "hisho-test-box-manage"]
 
 
 def test_remove_from_truenas_deletes_exactly_what_was_made(nas):
@@ -201,16 +210,19 @@ def test_remove_from_truenas_deletes_exactly_what_was_made(nas):
     fake.keys = [dict(LIVE_KEY)]
     entry = mod.connect(dict(ADMIN), None)["entry"]
     fake.keys.append({"id": 9, "name": "mine", "username": "truenas_admin", "key": "x"})
-    before_users = [u for u in fake.users if u["username"] != "hisho-test-box"]
+    before_users = [u for u in fake.users if not u["username"].startswith("hisho-test-box")]
     fake.calls.clear()
     out = mod.disconnect(entry, {"user": "truenas_admin", "password": "right-pass"}, None)
     assert out["ok"] and "right-pass" not in out["message"]
     deletes = [(m, p) for m, p in fake.calls if m.endswith(".delete")]
-    assert deletes == [("api_key.delete", [2]), ("user.delete", [entry["made"]["user"]["id"], {"delete_group": True}])]
+    assert deletes == [("api_key.delete", [2]), ("api_key.delete", [3]),
+                       ("user.delete", [entry["made"]["user"]["id"], {"delete_group": True}]),
+                       ("user.delete", [entry["made"]["manage_user"]["id"], {"delete_group": True}])]
     assert entry["made"]["user"]["id"] == 71
     assert fake.users == before_users and [k["name"] for k in fake.keys] == ["hisho", "mine"]
-    assert not any(g["group"] == "hisho-test-box" for g in fake.groups)
-    assert "deleted API key hisho-test-box, user hisho-test-box" in out["message"]
+    assert not any(g["group"] in ("hisho-test-box", "hisho-test-box-manage") for g in fake.groups)
+    assert ("deleted API key hisho-test-box, API key hisho-test-box-manage, user hisho-test-box, "
+            "user hisho-test-box-manage") in out["message"]
     assert all(o == ("192.0.2.21", 443, "AB:CD") for o in fake.opened)
 
 
@@ -220,7 +232,8 @@ def test_remove_says_what_is_already_gone_and_never_deletes_a_same_named_newcome
     fake.keys.clear()                                                      # the owner deleted the key by hand
     fake.users = [{"id": 99, "username": "hisho-test-box"}]               # and someone made a new user of that name
     out = mod.disconnect(entry, {"user": "truenas_admin", "password": "right-pass"}, None)
-    assert out["ok"] and "already gone: API key hisho-test-box, user hisho-test-box" in out["message"]
+    assert out["ok"] and ("already gone: API key hisho-test-box, API key hisho-test-box-manage, user hisho-test-box, "
+                          "user hisho-test-box-manage") in out["message"]
     assert not [m for m, _ in fake.calls if m.endswith(".delete")] and fake.users[0]["id"] == 99
 
 

@@ -6,12 +6,13 @@
 # a name in use gets -2, -3...) and an API key hisho-<machine> for it; the admin password is used once and not kept.
 # Remove from TrueNAS (the admin login once more) deletes exactly that key and user (entry field made). Or make a key by hand (user icon >
 # My API Keys > Add). Hisho calls only read methods (pools, disks, alerts, shares, services) over
-# TrueNAS's websocket API; it never changes anything.
+# TrueNAS's websocket API. Sign in once also makes hisho-<machine>-manage (Local Administrators) and its key
+# (manage_key), used only by the change tools nfs_share and nas_address, for changes the owner approved (0.4.0).
 name: truenas
 kind: integration
 title: TrueNAS
-description: "Your TrueNAS: pool health and space, scrubs, disk temperatures, alerts and SMB shares. Read only."
-version: 0.3.0
+description: "Your TrueNAS: pool health and space, scrubs, disk temperatures, alerts and SMB shares; plus the changes you approve (NFS shares, network addresses)."
+version: 0.4.0
 you_need:
   - "TrueNAS SCALE / Community Edition 25.04 or newer"
   - "Its admin login once, so Hisho can make its own read-only user and API key (and once more if you remove it); or an API key made by hand"
@@ -22,12 +23,12 @@ discover:                  # Found on your network: TrueNAS's API version list (
   - {http: "https://{ip}/api/versions", match: '^\["v2\d\.\d+', title: "TrueNAS at {ip}", fill: {url: "{ip}"}}
 connect:                   # Sign in once: provider.connect makes user hisho-<machine> (read only) and its API key
   label: Sign in once
-  say: "Hisho signs in once to make its own read-only user (hisho-<this machine>) and API key. It changes nothing that is already there. Your password is not kept."
+  say: "Hisho signs in once to make its own read-only user (hisho-<this machine>) and API key, and an admin user and key (hisho-<this machine>-manage) that only its change tools use (NFS shares, network addresses you approve). It changes nothing that is already there. Your password is not kept."
   form: [url]
   fields: {user: "Admin user (e.g. truenas_admin)", password: "Admin password"}
 disconnect:                # Remove from TrueNAS: provider.disconnect deletes exactly what made lists
   label: Remove from TrueNAS
-  say: "Hisho signs in once more to delete only what it made for this TrueNAS: its API key and its read-only user. Your password is not kept."
+  say: "Hisho signs in once more to delete only what it made for this TrueNAS: its API keys and its two users. Your password is not kept."
   fields: {user: "Admin user (e.g. truenas_admin)", password: "Admin password"}
 entry_schema:
   url: str                 # IP or name (https, port 443), e.g. 192.0.2.21
@@ -37,6 +38,7 @@ entry_schema:
   disk_warn_c: "int?"      # disk temperature alert, C (default 50)
   note: "str?"
   made: "map?"             # what Sign in once made (user name/id, API key names/ids; never the key), for Remove from TrueNAS
+  manage_key: "password?"  # Hisho's admin key (hisho-<machine>-manage, made by Sign in once): only the change tools use it
 entry_form:
   url: "IP address, e.g. 192.0.2.21"
   api_key: "API key (paste it, or its secret's name, e.g. TRUENAS_CE_API_KEY)"
@@ -58,3 +60,31 @@ help:
     say: "Optional. SMB shares other machines depend on, separated by commas, like Backups,Media. Hisho alerts if one goes away. Names as shown in TrueNAS under Shares."
   note:
     say: "Anything you want to remember about this TrueNAS, like what it stores."
+assistant_tools:
+  nas_network:
+    description: "TrueNAS's network cards with their addresses, and its NFS shares and service. Reads only."
+    write: false
+    params:
+      nas: "str?"         # which TrueNAS entry, when there are several
+  nas_address:
+    description: >-
+      Give one TrueNAS network card a fixed address, keeping any it has (e.g. a 2nd card on a private Proxmox bridge).
+      Never the card Hisho reaches TrueNAS through. TrueNAS applies it with its 60 s rollback. Only with the owner's OK.
+    write: true
+    params:
+      nas: "str?"
+      interface: "str"    # e.g. ens19 (nas_network lists them)
+      address: "str"      # with its size, e.g. 10.55.0.21/24
+  nfs_share:
+    description: >-
+      Share one folder over NFS to the given networks only, every file written as one user (like its SMB share); turns
+      NFS on. Updates an existing NFS share of the same path. Only with the owner's OK.
+    write: true
+    params:
+      nas: "str?"
+      path: "str"          # e.g. /mnt/Potter/data
+      networks: "str"      # comma-separated, e.g. 10.55.0.0/24
+      mapall_user: "str"   # e.g. yepizj
+      mapall_group: "str?"
+      read_only: "bool?"
+      comment: "str?"
