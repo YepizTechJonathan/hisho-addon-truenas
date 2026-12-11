@@ -164,3 +164,11 @@ def test_address_is_kept_when_applying_drops_the_connection(nas):
     out = mod.tool_nas_address({"truenas": ENTRY}, Ctx(), {"interface": "ens19", "address": "10.55.0.21/24"})
     assert out["ok"] and not fake.waiting
     assert [m for _, m, _ in fake.calls].count("interface.checkin") == 1
+
+
+def test_address_refused_while_another_card_is_dhcp(nas):
+    mod, fake = nas
+    fake.cards[0]["ipv4_dhcp"] = True
+    with pytest.raises(mod.TrueNASError, match="DHCP"):
+        mod.tool_nas_address({"truenas": ENTRY}, Ctx(), {"interface": "ens19", "address": "10.55.0.21/24"})
+    assert not any(m == "interface.commit" for _, m, _ in fake.calls)

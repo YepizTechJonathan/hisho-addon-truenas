@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.4
+
+- `nas_address` refuses while another TrueNAS card gets its address by DHCP: applying restarts every card and a DHCP
+  one may not get its lease back (2026-12-10: TrueNAS lost its main address for 7 minutes until rolled back).
+
 ## 0.4.3
 
 - `nas_address`: TrueNAS's undo window is 4 min (it restarts every card, and a DHCP card took about a minute to

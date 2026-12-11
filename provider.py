@@ -809,6 +809,13 @@ def tool_nas_address(entries: dict[str, dict[str, Any]], ctx: Any, args: dict[st
                [a["address"] for a in row.get("aliases") or []]
         if host in mine:
             raise TrueNASError(f"{card} carries {host}, the address Hisho reaches TrueNAS at; Hisho won't change it")
+        dhcp = [n for n, i in rows.items() if n != card and i.get("ipv4_dhcp")]
+        if dhcp:
+            # applying restarts every card, and a DHCP one may not get its lease back (2026-12-10: TrueNAS lost
+            # 192.168.1.21 for 7 min until rolled back)
+            raise TrueNASError(f"{', '.join(dhcp)} gets its address by DHCP, and applying a network change restarts "
+                               "every card: it may not come back. Give it a fixed address in TrueNAS first (Network > "
+                               "Interfaces), at a quiet time")
         aliases = [{"type": a.get("type", "INET"), "address": a["address"], "netmask": a["netmask"]}
                    for a in row.get("aliases") or [] if a.get("address") != ip]
         if any(a["address"] == ip for a in row.get("aliases") or []):
