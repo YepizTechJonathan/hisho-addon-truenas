@@ -715,6 +715,9 @@ MANAGE_METHODS = frozenset({"interface.query", "interface.update", "interface.co
                             "service.start", "service.restart", "user.query", "group.query", "pool.dataset.query"})
 
 
+MANAGE_TIMEOUT = 120
+
+
 class ManageSession(Session):
     """Signed in with the admin key; only MANAGE_METHODS can be called."""
 
@@ -739,7 +742,9 @@ def _manage(entry: dict[str, Any], ctx: Any) -> ManageSession:
     if not entry.get("manage_key"):
         raise TrueNASError("this TrueNAS has no admin key for changes yet: press Sign in once on its entry (Add-ons > "
                            "TrueNAS) and Hisho makes its own (hisho-<machine>-manage)")
-    return ManageSession(entry, ctx.secret(entry["manage_key"]).strip())
+    # a network commit takes TrueNAS longer than a read (2026-12-10: 15 s timed out before the check-in, so TrueNAS
+    # rolled the new address back after its 60 s)
+    return ManageSession(entry, ctx.secret(entry["manage_key"]).strip(), timeout=MANAGE_TIMEOUT)
 
 
 def _service_on(s: ManageSession, name: str) -> None:
@@ -806,6 +811,9 @@ def tool_nas_address(entries: dict[str, dict[str, Any]], ctx: Any, args: dict[st
                                                "ipv4_dhcp": False, "ipv6_auto": False})
         s.call("interface.commit", {"rollback": True, "checkin_timeout": 60})
         s.call("interface.checkin")
+        kept = next((i for i in s.call("interface.query") or [] if i.get("name") == card), {})
+        if not any(a.get("address") == ip for a in kept.get("aliases") or []):
+            raise TrueNASError(f"TrueNAS did not keep {cidr} on {card}; nothing changed")
     finally:
         s.close()
     return {"ok": True, "nas": name, "message": f"{card} on {name} now has {cidr} (kept by TrueNAS: checked in)."}

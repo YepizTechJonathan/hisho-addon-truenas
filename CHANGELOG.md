@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1
+
+- `nas_address`: waits up to 2 min for TrueNAS to apply a network change (15 s timed out before the check-in, so
+  TrueNAS rolled the address back), then confirms the address was kept.
+
 ## 0.4.0
 
 - Changes you approve (2026-12-10, for a private NFS link between TrueNAS and a VM next to it): Sign in once also
