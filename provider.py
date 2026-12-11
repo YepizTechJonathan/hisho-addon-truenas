@@ -716,7 +716,10 @@ MANAGE_METHODS = frozenset({"interface.query", "interface.update", "interface.co
 
 
 MANAGE_TIMEOUT = 120
-CHECKIN_TRIES = 12
+# TrueNAS's own undo window: applying restarts every card, and a DHCP one took about a minute to answer again
+# (2026-12-10: 60 s ran out before Hisho could check in, so TrueNAS rolled back three times)
+CHECKIN_SECONDS = 240
+CHECKIN_TRIES = 40
 COMMIT_WAIT = 20
 
 
@@ -787,7 +790,8 @@ def tool_nas_network(entries: dict[str, dict[str, Any]], ctx: Any, args: dict[st
 
 def tool_nas_address(entries: dict[str, dict[str, Any]], ctx: Any, args: dict[str, Any]) -> dict[str, Any]:
     """Give one TrueNAS network card a fixed address (e.g. ens19, 10.55.0.21/24), keeping any it has. Refuses the
-    card Hisho reaches TrueNAS through. TrueNAS applies it with its own 60 s rollback; Hisho confirms it."""
+    card Hisho reaches TrueNAS through. TrueNAS applies it with its own rollback (undone unless Hisho checks in
+    within CHECKIN_SECONDS); every card restarts, so TrueNAS is briefly unreachable."""
     name, entry = _pick(entries, args)
     card, cidr = str(args.get("interface") or "").strip(), str(args.get("address") or "").strip()
     m = re.fullmatch(r"(\d{1,3}(?:\.\d{1,3}){3})/(\d{1,2})", cidr)
@@ -812,7 +816,7 @@ def tool_nas_address(entries: dict[str, dict[str, Any]], ctx: Any, args: dict[st
         s.call("interface.update", row["id"], {"aliases": [*aliases, {"type": "INET", "address": ip, "netmask": bits}],
                                                "ipv4_dhcp": False, "ipv6_auto": False})
         try:
-            s.call("interface.commit", {"rollback": True, "checkin_timeout": 60})
+            s.call("interface.commit", {"rollback": True, "checkin_timeout": CHECKIN_SECONDS})
         except (OSError, TrueNASError) as exc:
             # applying restarts TrueNAS's networking, which can drop this connection (2026-12-10: every try timed
             # out and TrueNAS rolled back); the check-in below, on a new connection, says whether it worked
@@ -821,7 +825,7 @@ def tool_nas_address(entries: dict[str, dict[str, Any]], ctx: Any, args: dict[st
     finally:
         s.close()
     kept = None
-    for _ in range(CHECKIN_TRIES):          # within TrueNAS's 60 s: reconnect and keep the change
+    for _ in range(CHECKIN_TRIES):          # within TrueNAS's undo window: reconnect and keep the change
         try:
             s = _manage(entry, ctx, timeout=10)
         except (OSError, TrueNASError):

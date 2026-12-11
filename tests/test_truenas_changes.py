@@ -137,7 +137,7 @@ def test_address_goes_on_the_new_card_with_truenas_rollback_and_never_on_hishos_
     assert fake.cards[1]["ipv4_dhcp"] is False
     methods = [m for _, m, _ in fake.calls]
     assert methods.index("interface.commit") < methods.index("interface.checkin")
-    assert ("hisho-test-box-manage", "interface.commit", [{"rollback": True, "checkin_timeout": 60}]) in fake.calls
+    assert ("hisho-test-box-manage", "interface.commit", [{"rollback": True, "checkin_timeout": 240}]) in fake.calls
     with pytest.raises(mod.TrueNASError, match="Hisho won't change it"):
         mod.tool_nas_address({"truenas": ENTRY}, Ctx(), {"interface": "ens18", "address": "10.55.0.22/24"})
     assert "already has" in mod.tool_nas_address({"truenas": ENTRY}, Ctx(),

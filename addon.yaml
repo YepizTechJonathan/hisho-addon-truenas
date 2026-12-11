@@ -12,7 +12,7 @@ name: truenas
 kind: integration
 title: TrueNAS
 description: "Your TrueNAS: pool health and space, scrubs, disk temperatures, alerts and SMB shares; plus the changes you approve (NFS shares, network addresses)."
-version: 0.4.2
+version: 0.4.3
 you_need:
   - "TrueNAS SCALE / Community Edition 25.04 or newer"
   - "Its admin login once, so Hisho can make its own read-only user and API key (and once more if you remove it); or an API key made by hand"
@@ -69,7 +69,7 @@ assistant_tools:
   nas_address:
     description: >-
       Give one TrueNAS network card a fixed address, keeping any it has (e.g. a 2nd card on a private Proxmox bridge).
-      Never the card Hisho reaches TrueNAS through. TrueNAS applies it with its 60 s rollback. Only with the owner's OK.
+      Never the card Hisho reaches TrueNAS through. TrueNAS applies it with its own rollback; TrueNAS is unreachable for about a minute while every card restarts. Only with the owner's OK.
     write: true
     params:
       nas: "str?"

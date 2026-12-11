@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.3
+
+- `nas_address`: TrueNAS's undo window is 4 min (it restarts every card, and a DHCP card took about a minute to
+  answer again, so 60 s always ran out); Hisho keeps trying to check in during it.
+
 ## 0.4.2
 
 - `nas_address`: applying a network change restarts TrueNAS's networking and can drop Hisho's connection; Hisho now
