@@ -815,8 +815,8 @@ def tool_nas_address(entries: dict[str, dict[str, Any]], ctx: Any, args: dict[st
             raise TrueNASError(f"{card} carries {host}, the address Hisho reaches TrueNAS at; Hisho won't change it")
         dhcp = [n for n, i in rows.items() if n != card and i.get("ipv4_dhcp")]
         if dhcp:
-            # applying restarts every card, and a DHCP one may not get its lease back (2026-12-10: TrueNAS lost
-            # 192.168.1.21 for 7 min until rolled back)
+            # applying restarts every card, and a DHCP one may not get its lease back (2026-12-10: TrueNAS lost its
+            # address for 7 min until rolled back)
             raise TrueNASError(f"{', '.join(dhcp)} gets its address by DHCP, and applying a network change restarts "
                                "every card: it may not come back. Give it a fixed address in TrueNAS first (Network > "
                                "Interfaces), at a quiet time")
