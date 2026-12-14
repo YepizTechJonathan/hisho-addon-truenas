@@ -78,7 +78,7 @@ class Conn:
             s.update(p[1])
             r = s
         elif m in ("user.query", "group.query"):
-            r = [{"id": 1}] if p[0][0][2] in ("yepizj", "media") else []
+            r = [{"id": 1}] if p[0][0][2] in ("alice", "media") else []
         else:
             raise AssertionError(m)
         self.out.append({"jsonrpc": "2.0", "id": req["id"], "result": r})
@@ -114,11 +114,11 @@ def test_tools_are_declared_and_writes_marked(addon):
 
 def test_nfs_share_only_to_the_given_network_turns_nfs_on_and_uses_the_admin_key(nas):
     mod, fake = nas
-    args = {"path": "/mnt/Potter/data/", "networks": "10.55.0.0/24", "mapall_user": "yepizj", "mapall_group": "media"}
+    args = {"path": "/mnt/Potter/data/", "networks": "10.55.0.0/24", "mapall_user": "alice", "mapall_group": "media"}
     out = mod.tool_nfs_share({"truenas": ENTRY}, Ctx(), args)
     assert out["ok"] and "10.55.0.0/24 only" in out["message"]
     assert fake.shares == [{"id": 1, "path": "/mnt/Potter/data", "networks": ["10.55.0.0/24"], "hosts": [],
-                            "mapall_user": "yepizj", "ro": False, "comment": "Hisho: private link", "enabled": True,
+                            "mapall_user": "alice", "ro": False, "comment": "Hisho: private link", "enabled": True,
                             "mapall_group": "media"}]
     assert fake.nfs == {"id": 7, "service": "nfs", "state": "RUNNING", "enable": True} and "NFSV4" in fake.protocols
     assert fake.waited == fake.jobs == [41]                         # the restart finished before the tool returned
@@ -132,7 +132,7 @@ def test_nfs_share_never_to_everyone(nas, networks):
     mod, fake = nas
     with pytest.raises(mod.TrueNASError):
         mod.tool_nfs_share({"truenas": ENTRY}, Ctx(), {"path": "/mnt/Potter/data", "networks": networks,
-                                                       "mapall_user": "yepizj"})
+                                                       "mapall_user": "alice"})
     assert not fake.shares
 
 
@@ -156,7 +156,7 @@ def test_without_the_admin_key_it_says_to_sign_in_once_and_the_read_key_cannot_c
     entry = {k: v for k, v in ENTRY.items() if k != "manage_key"}
     with pytest.raises(mod.TrueNASError, match="Sign in once"):
         mod.tool_nfs_share({"truenas": entry}, Ctx(), {"path": "/mnt/x", "networks": "10.55.0.0/24",
-                                                       "mapall_user": "yepizj"})
+                                                       "mapall_user": "alice"})
     s = mod.Session(entry, "RO")
     with pytest.raises(mod.TrueNASError):
         s.call("sharing.nfs.create", {})

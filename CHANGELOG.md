@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.6
+
+- No change in what it does: the owner's names are out of its comments and notes, so it can go in the Souko disk image.
+
 ## 0.4.5
 
 - `nfs_share` waits for TrueNAS's NFS restart to finish, so shares made one after another are all exported

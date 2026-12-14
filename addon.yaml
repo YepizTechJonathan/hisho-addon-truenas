@@ -12,7 +12,7 @@ name: truenas
 kind: integration
 title: TrueNAS
 description: "Your TrueNAS: pool health and space, scrubs, disk temperatures, alerts and SMB shares; plus the changes you approve (NFS shares, network addresses)."
-version: 0.4.5
+version: 0.4.6
 you_need:
   - "TrueNAS SCALE / Community Edition 25.04 or newer"
   - "Its admin login once, so Hisho can make its own read-only user and API key (and once more if you remove it); or an API key made by hand"
@@ -84,7 +84,7 @@ assistant_tools:
       nas: "str?"
       path: "str"          # e.g. /mnt/Potter/data
       networks: "str"      # comma-separated, e.g. 10.55.0.0/24
-      mapall_user: "str"   # e.g. yepizj
+      mapall_user: "str"   # e.g. alice
       mapall_group: "str?"
       read_only: "bool?"
       comment: "str?"

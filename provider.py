@@ -269,7 +269,7 @@ def _full_admin_group(s: AdminSession) -> int | None:
 
 def _make_manage(s: AdminSession, base: str, admin: str, key_names: set[str],
                  made: dict[str, Any]) -> tuple[str, str]:
-    """Hisho's change access (Jonathan 2026-12-10: "a recreatable way", for the NFS link between TrueNAS and
+    """Hisho's change access (the owner 2026-12-10: "a recreatable way", for the NFS link between TrueNAS and
     Deployarr): user ``hisho-<machine>-manage`` (no password, no SMB, in the Local Administrators group) and its key.
     Kept apart from the read-only key: only the change tools (``tool_nfs_share``, ``tool_nas_address``) use it.
     Returns (key, what was made in words)."""
@@ -705,7 +705,7 @@ def describe_secret(entry: dict[str, Any], ctx: Any) -> str:
             "Hisho only calls read methods with it (pools, disks, alerts, shares).")
 
 
-# ── changes Jonathan approved: an NFS share, an address on a TrueNAS network card ──────────────────────────────
+# ── changes the owner approved: an NFS share, an address on a TrueNAS network card ──────────────────────────────
 # (2026-12-10: Deployarr reads the media over a private pve bridge with NFS instead of SMB through the router.)
 # Only these tools use the entry's admin key (``manage_key``, made by Sign in once), and only these methods.
 
